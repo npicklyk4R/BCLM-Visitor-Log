@@ -213,6 +213,10 @@ input[type=file] { padding: 10px 0; border: none; }
 .msg.err { color: var(--danger); }
 
 /* ---------- Sign-out list ---------- */
+.out-list-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 6px; }
+.link-btn { background: none; border: none; color: var(--blue); font-size: 13px; font-weight: 600; cursor: pointer; }
+.link-btn.small { font-size: 12px; }
+.sync-status { font-size: 12px; color: var(--muted); }
 .out-list { max-height: 320px; overflow-y: auto; }
 .out-row {
   display: flex; justify-content: space-between; align-items: center;
@@ -329,8 +333,12 @@ th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size
   </div>
 
   <div id="outCard" class="card" style="display:none;">
-    <label>Tap your name to sign out</label>
+    <div class="out-list-header">
+      <label style="margin:0;">Tap your name to sign out</label>
+      <button class="link-btn small" onclick="manualRefresh()">Refresh</button>
+    </div>
     <div class="out-list" id="outList"></div>
+    <div class="sync-status" id="syncStatusOut"></div>
     <div class="msg" id="outMsg"></div>
   </div>
 
@@ -433,6 +441,10 @@ th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size
     <div class="card">
       <p class="section-title">Monthly log records</p>
       <p class="sub-text" style="margin-top:-8px;">Each month is archived automatically. Send it to your report email or download the CSV to attach yourself.</p>
+      <div class="out-list-header">
+        <span class="sync-status" id="syncStatusAdmin"></span>
+        <button class="link-btn small" onclick="manualRefresh()">Refresh from Sheet</button>
+      </div>
       <div id="monthList"></div>
     </div>
   </div>
@@ -523,6 +535,60 @@ function init() {
   updateClock();
   setInterval(updateClock, 1000 * 30);
   maybeShowBackupReminder();
+
+  if (settings.webhookEnabled && settings.webhookUrl) {
+    refreshFromSheet();
+    startRemotePolling();
+  }
+}
+
+/* ---------- Remote sync (Google Sheet as shared source of truth) ----------
+   When Sheet sync is enabled, every device (kiosk tablet, admin, or a
+   visitor's own phone via QR code) polls the same Sheet so "who's signed
+   in," today's log, and admin reports agree across devices — instead of
+   each device only knowing about its own local entries. */
+let __remotePollTimer = null;
+const REMOTE_POLL_MS = 15000;
+
+function startRemotePolling() {
+  if (__remotePollTimer) clearInterval(__remotePollTimer);
+  __remotePollTimer = setInterval(refreshFromSheet, REMOTE_POLL_MS);
+}
+function stopRemotePolling() {
+  if (__remotePollTimer) { clearInterval(__remotePollTimer); __remotePollTimer = null; }
+}
+
+function refreshFromSheet(showSpinnerMsg) {
+  if (!settings.webhookEnabled || !settings.webhookUrl) return Promise.resolve();
+  if (showSpinnerMsg) setSyncStatus('Syncing…');
+  return fetch(settings.webhookUrl, { method: 'GET' })
+    .then(function (res) { return res.json(); })
+    .then(function (json) {
+      if (json && Array.isArray(json.entries)) {
+        entries = json.entries;
+        saveJson(LS_ENTRIES, entries); // keep a local cache for offline fallback
+        renderOutList();
+        renderLog();
+        if (document.getElementById('adminView') && document.getElementById('adminView').style.display !== 'none') {
+          renderMonthList();
+          updateTotalCount();
+        }
+        setSyncStatus('Synced ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      }
+    })
+    .catch(function (err) {
+      console.warn('Sheet refresh failed, showing last-known local data:', err);
+      setSyncStatus('Sync unavailable — showing last saved data');
+    });
+}
+
+function setSyncStatus(text) {
+  const els = document.querySelectorAll('.sync-status');
+  els.forEach(function (el) { el.textContent = text; });
+}
+
+function manualRefresh() {
+  refreshFromSheet(true);
 }
 
 /* ---------- Clock ---------- */
@@ -576,7 +642,12 @@ function setMode(m) {
   document.getElementById('outCard').style.display = m === 'out' ? 'block' : 'none';
   document.getElementById('inMsg').textContent = '';
   document.getElementById('outMsg').textContent = '';
-  if (m === 'out') renderOutList();
+  if (m === 'out') {
+    renderOutList();
+    // Sign-out relies on knowing about entries created on OTHER devices too,
+    // so pull the latest shared state right when someone opens this tab.
+    if (settings.webhookEnabled && settings.webhookUrl) refreshFromSheet(true);
+  }
 }
 
 /* ---------- Sign in ---------- */
@@ -609,6 +680,9 @@ function doSignIn() {
     fields: entry.data,
     signInTime: entry.signInTime
   });
+  // Pull the shared state back shortly after, so this device (and others)
+  // reconcile with whatever the Sheet actually recorded.
+  if (settings.webhookEnabled && settings.webhookUrl) setTimeout(function () { refreshFromSheet(); }, 2500);
 
   fields.forEach(f => {
     const el = document.getElementById(fieldValueId(f));
@@ -631,6 +705,7 @@ function doSignOut(id) {
     id: entry.id,
     signOutTime: entry.signOutTime
   });
+  if (settings.webhookEnabled && settings.webhookUrl) setTimeout(function () { refreshFromSheet(); }, 2500);
   const name = entry.data.name || Object.values(entry.data)[0] || 'Visitor';
   showMsg('outMsg', name + ' signed out. Have a good day!', true);
   renderOutList();
@@ -743,7 +818,14 @@ function enterAdmin(firstTime) {
   showAdminTab('settings');
   renderFieldsEditor();
   renderMonthList();
-  document.getElementById('totalCount').textContent = entries.length + ' total visitor entries recorded' +
+  updateTotalCount();
+  if (settings.webhookEnabled && settings.webhookUrl) refreshFromSheet(true);
+}
+
+function updateTotalCount() {
+  const el = document.getElementById('totalCount');
+  if (!el) return;
+  el.textContent = entries.length + ' total visitor entries recorded' +
     (entries.length ? ', going back to ' + new Date(entries[0].signInTime).toLocaleDateString() : '') + '.';
 }
 function exitAdmin() {
@@ -797,6 +879,14 @@ function saveWebhookSettings() {
   settings.webhookEnabled = enabled;
   saveJson(LS_SETTINGS, settings);
   showMsg('webhookMsg', 'Sync settings saved.', true);
+
+  if (enabled && url) {
+    refreshFromSheet(true);
+    startRemotePolling();
+  } else {
+    stopRemotePolling();
+    setSyncStatus('');
+  }
 }
 
 function syncToSheet(payload) {
