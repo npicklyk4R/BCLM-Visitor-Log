@@ -493,7 +493,7 @@ const LS_LAST_BACKUP = 'bclm_visitor_last_backup_v1';
 
 let mode = 'in';
 let entries = [];
-let settings = { password: '', email: '', facility: '', backupReminderDays: 30, webhookUrl: '', webhookEnabled: false };
+let settings = { password: '', email: '', facility: '', backupReminderDays: 30, webhookUrl: 'https://script.google.com/macros/s/AKfycbypQe18ZsPhfp2PJ_iyRzXlzAoiEi6OG-073EsKWVZWwx-GP1MiBQMBTBL1Az98mfeU/exec', webhookEnabled: true };
 let fields = [];
 
 /* Default field set — mirrors the original app's fields */
@@ -527,7 +527,7 @@ function saveJson(key, value) {
 
 function init() {
   entries = loadJson(LS_ENTRIES, []);
-  settings = Object.assign({ password: '', email: '', facility: '', backupReminderDays: 30, webhookUrl: '', webhookEnabled: false }, loadJson(LS_SETTINGS, {}));
+  settings = Object.assign({ password: '', email: '', facility: '', backupReminderDays: 30, webhookUrl: 'https://script.google.com/macros/s/AKfycbypQe18ZsPhfp2PJ_iyRzXlzAoiEi6OG-073EsKWVZWwx-GP1MiBQMBTBL1Az98mfeU/exec', webhookEnabled: true }, loadJson(LS_SETTINGS, {}));
   fields = loadJson(LS_FIELDS, null) || DEFAULT_FIELDS.map(f => Object.assign({}, f));
   renderSignInForm();
   renderOutList();
@@ -1141,7 +1141,7 @@ function restoreBackup() {
         return;
       }
       entries = parsed.entries;
-      settings = Object.assign({ password: '', email: '', facility: '', backupReminderDays: 30, webhookUrl: '', webhookEnabled: false }, parsed.settings || {});
+      settings = Object.assign({ password: '', email: '', facility: '', backupReminderDays: 30, webhookUrl: 'https://script.google.com/macros/s/AKfycbypQe18ZsPhfp2PJ_iyRzXlzAoiEi6OG-073EsKWVZWwx-GP1MiBQMBTBL1Az98mfeU/exec', webhookEnabled: true }, parsed.settings || {});
       fields = Array.isArray(parsed.fields) && parsed.fields.length ? parsed.fields : DEFAULT_FIELDS.map(f => Object.assign({}, f));
       saveJson(LS_ENTRIES, entries);
       saveJson(LS_SETTINGS, settings);
